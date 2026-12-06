@@ -1,0 +1,31 @@
+services:
+  finance-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL}
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY}
+    container_name: finance-app
+    restart: unless-stopped
+    env_file:
+      - .env
+    # Não expõe portas no host (0 conflito com Traefik 80/443, n8n ou Chat Center 3001)
+    expose:
+      - "3000"
+    mem_limit: 512m
+    networks:
+      - traefik_proxy
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-n8n-traefik_default}"
+      - "traefik.http.routers.finance-app.rule=Host(`${APP_DOMAIN}`)"
+      - "traefik.http.routers.finance-app.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.finance-app.tls=true"
+      - "traefik.http.routers.finance-app.tls.certresolver=${TRAEFIK_CERTRESOLVER:-mytlschallenge}"
+      - "traefik.http.services.finance-app.loadbalancer.server.port=3000"
+
+networks:
+  traefik_proxy:
+    external: true
+    name: ${TRAEFIK_NETWORK:-n8n-traefik_default}

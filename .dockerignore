@@ -1,0 +1,12 @@
+node_modules
+.next
+.git
+.gitignore
+.env
+.env.*
+coverage
+*.log
+*.rtf
+.DS_Store
+README.md
+supabase
