@@ -132,8 +132,8 @@ export async function fetchPluggyAccounts(itemId: string): Promise<PluggyAccount
 }
 
 /**
- * Busca transações de uma conta Pluggy (usa /v2/transactions com paginação por cursor,
- * e faz fallback automático para /transactions caso o conector exija).
+ * Busca transações de uma conta Pluggy usando /v2/transactions (paginação por cursor).
+ * Parâmetros aceitos na v2: accountId, dateFrom (YYYY-MM-DD), dateTo (YYYY-MM-DD), after.
  */
 export async function fetchPluggyTransactions(
   accountId: string,
@@ -142,45 +142,40 @@ export async function fetchPluggyTransactions(
   const maxPages = options.maxPages ?? 5;
   const collected: PluggyTransactionResponse[] = [];
 
-  try {
-    let cursor: string | undefined;
-    for (let page = 0; page < maxPages; page++) {
-      const qs = new URLSearchParams({
-        accountId,
-        from: options.from,
-        pageSize: "200",
-      });
-      if (options.to) qs.set("to", options.to);
-      if (cursor) qs.set("after", cursor);
+  const initialQs = new URLSearchParams({
+    accountId,
+    dateFrom: options.from,
+  });
+  if (options.to) initialQs.set("dateTo", options.to);
 
-      const res = await pluggyGet<{
-        results?: PluggyTransactionResponse[];
-        next?: string | null;
-      }>(`/v2/transactions?${qs.toString()}`);
+  let nextPath: string | null = `/v2/transactions?${initialQs.toString()}`;
 
-      if (res.results?.length) {
-        collected.push(...res.results);
-      }
-      if (!res.next) break;
-      cursor = res.next;
+  for (let page = 0; page < maxPages && nextPath; page++) {
+    const res: {
+      results?: PluggyTransactionResponse[];
+      next?: string | null;
+    } = await pluggyGet(nextPath);
+
+    if (res.results?.length) {
+      collected.push(...res.results);
     }
-    return collected;
-  } catch (v2Err) {
-    // Fallback para endpoint v1 caso /v2/transactions retorne 404/400 em algum ambiente
-    const qs = new URLSearchParams({
-      accountId,
-      from: options.from,
-      pageSize: "500",
-    });
-    if (options.to) qs.set("to", options.to);
 
-    try {
-      const res = await pluggyGet<{ results?: PluggyTransactionResponse[] }>(
-        `/transactions?${qs.toString()}`
-      );
-      return res.results ?? [];
-    } catch {
-      throw v2Err;
+    const rawNext = res.next?.trim();
+    if (!rawNext) {
+      nextPath = null;
+    } else if (rawNext.startsWith("http://") || rawNext.startsWith("https://")) {
+      const parsed = new URL(rawNext);
+      nextPath = `${parsed.pathname}${parsed.search}`;
+    } else if (rawNext.startsWith("/")) {
+      nextPath = rawNext;
+    } else if (rawNext.startsWith("?")) {
+      nextPath = `/v2/transactions${rawNext}`;
+    } else {
+      const pageQs = new URLSearchParams(initialQs);
+      pageQs.set("after", rawNext);
+      nextPath = `/v2/transactions?${pageQs.toString()}`;
     }
   }
+
+  return collected;
 }
