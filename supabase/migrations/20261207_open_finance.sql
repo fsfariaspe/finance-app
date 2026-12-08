@@ -31,4 +31,5 @@ drop policy if exists "pluggy_connections_all_own" on public.pluggy_connections;
 create policy "pluggy_connections_all_own" on public.pluggy_connections
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
+grant select, insert, update, delete on table public.pluggy_connections to authenticated;
 grant all on table public.pluggy_connections to service_role;

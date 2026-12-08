@@ -234,6 +234,17 @@ $$;
 
 grant usage on schema public to anon, authenticated, service_role;
 grant execute on function public.keepalive() to anon, service_role;
+grant execute on function public.seed_user_defaults(uuid) to authenticated;
+
+grant select, insert, update, delete on table
+  public.profiles,
+  public.cards,
+  public.people,
+  public.import_batches,
+  public.transactions,
+  public.pluggy_connections
+to authenticated;
+
 grant all on table
   public.profiles,
   public.cards,

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Save, ShieldCheck } from "lucide-react";
+import { AlertCircle, Plus, Save, ShieldCheck } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import type { Card, Person, Profile } from "@/types/database";
 
@@ -22,6 +22,9 @@ export function SettingsClient({
   );
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [addingCard, setAddingCard] = useState(false);
+  const [addingPerson, setAddingPerson] = useState(false);
 
   const [cards, setCards] = useState<Card[]>(initialCards);
   const [newCard, setNewCard] = useState({
@@ -40,15 +43,20 @@ export function SettingsClient({
 
   async function saveProfile(e: React.FormEvent) {
     e.preventDefault();
+    setErrorMsg(null);
     setSavingProfile(true);
     const supabase = createClient();
-    await supabase.from("profiles").upsert({
+    const { error } = await supabase.from("profiles").upsert({
       id: userId,
       pix_key: pixKey.trim(),
       default_alert_days: defaultAlertDays,
       updated_at: new Date().toISOString(),
     });
     setSavingProfile(false);
+    if (error) {
+      setErrorMsg(`Erro ao salvar perfil: ${error.message}`);
+      return;
+    }
     setProfileSaved(true);
     setTimeout(() => setProfileSaved(false), 2500);
   }
@@ -56,6 +64,8 @@ export function SettingsClient({
   async function addCard(e: React.FormEvent) {
     e.preventDefault();
     if (!newCard.name.trim()) return;
+    setErrorMsg(null);
+    setAddingCard(true);
     const supabase = createClient();
     const { data, error } = await supabase
       .from("cards")
@@ -70,7 +80,12 @@ export function SettingsClient({
       .select("*")
       .single();
 
-    if (!error && data) {
+    setAddingCard(false);
+    if (error) {
+      setErrorMsg(`Erro ao adicionar cartão: ${error.message}`);
+      return;
+    }
+    if (data) {
       setCards((prev) => [...prev, data as Card]);
       setNewCard({ name: "", due_day: 10, closing_days_before: 7, is_credit: true });
     }
@@ -80,16 +95,21 @@ export function SettingsClient({
     id: string,
     patch: Partial<Pick<Card, "due_day" | "closing_days_before" | "active">>
   ) {
+    setErrorMsg(null);
     const supabase = createClient();
     const { error } = await supabase.from("cards").update(patch).eq("id", id);
-    if (!error) {
-      setCards((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+    if (error) {
+      setErrorMsg(`Erro ao atualizar cartão: ${error.message}`);
+      return;
     }
+    setCards((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
   }
 
   async function addPerson(e: React.FormEvent) {
     e.preventDefault();
     if (!newPerson.name.trim()) return;
+    setErrorMsg(null);
+    setAddingPerson(true);
     const supabase = createClient();
     const { data, error } = await supabase
       .from("people")
@@ -103,7 +123,12 @@ export function SettingsClient({
       .select("*")
       .single();
 
-    if (!error && data) {
+    setAddingPerson(false);
+    if (error) {
+      setErrorMsg(`Erro ao adicionar responsável: ${error.message}`);
+      return;
+    }
+    if (data) {
       setPeople((prev) => [...prev, data as Person]);
       setNewPerson({ name: "", whatsapp_phone: "", alert_days_before: 3 });
     }
@@ -113,11 +138,14 @@ export function SettingsClient({
     id: string,
     patch: Partial<Pick<Person, "whatsapp_phone" | "alert_days_before" | "active">>
   ) {
+    setErrorMsg(null);
     const supabase = createClient();
     const { error } = await supabase.from("people").update(patch).eq("id", id);
-    if (!error) {
-      setPeople((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+    if (error) {
+      setErrorMsg(`Erro ao atualizar responsável: ${error.message}`);
+      return;
     }
+    setPeople((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
   }
 
   return (
@@ -129,6 +157,13 @@ export function SettingsClient({
           Pix.
         </p>
       </div>
+
+      {errorMsg && (
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-300 flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
 
       {/* Perfil & Pix */}
       <form
@@ -285,9 +320,10 @@ export function SettingsClient({
           />
           <button
             type="submit"
-            className="inline-flex items-center gap-1 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-semibold px-3 py-2 cursor-pointer"
+            disabled={addingCard}
+            className="inline-flex items-center gap-1 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-50 text-zinc-950 font-semibold px-3 py-2 cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" /> Adicionar
+            <Plus className="w-3.5 h-3.5" /> {addingCard ? "Salvando..." : "Adicionar"}
           </button>
         </form>
       </section>
@@ -382,9 +418,10 @@ export function SettingsClient({
           />
           <button
             type="submit"
-            className="inline-flex items-center gap-1 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-semibold px-3 py-2 cursor-pointer"
+            disabled={addingPerson}
+            className="inline-flex items-center gap-1 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-50 text-zinc-950 font-semibold px-3 py-2 cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" /> Adicionar
+            <Plus className="w-3.5 h-3.5" /> {addingPerson ? "Salvando..." : "Adicionar"}
           </button>
         </form>
       </section>
