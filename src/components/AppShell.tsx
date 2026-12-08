@@ -6,6 +6,7 @@ import {
   BellRing,
   CreditCard,
   FileUp,
+  Landmark,
   LayoutDashboard,
   LogOut,
   Settings,
@@ -14,6 +15,7 @@ import { createClient } from "@/lib/supabase/client";
 
 const NAV_ITEMS = [
   { href: "/", label: "Início", icon: LayoutDashboard },
+  { href: "/open-finance", label: "Bancos", icon: Landmark },
   { href: "/alertas", label: "Alertas", icon: BellRing },
   { href: "/importar", label: "Fatura", icon: FileUp },
   { href: "/configuracoes", label: "Config.", icon: Settings },
@@ -97,7 +99,7 @@ export function AppShell({
 
       {/* Mobile Bottom Tab Bar (PWA) */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-zinc-800 bg-zinc-950/95 backdrop-blur-md px-2 py-1.5">
-        <div className="grid grid-cols-4 gap-1">
+        <div className="grid grid-cols-5 gap-1">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = pathname === item.href;

@@ -24,6 +24,7 @@ create table if not exists public.cards (
   active boolean not null default true,
   -- Preparado para Fase 2 (Open Finance via Meu Pluggy)
   pluggy_account_id text,
+  pluggy_item_id text,
   created_at timestamptz not null default now(),
   unique (user_id, name)
 );
@@ -82,6 +83,19 @@ create table if not exists public.transactions (
   created_at timestamptz not null default now()
 );
 
+-- 6. Conexões Open Finance (Meu Pluggy)
+create table if not exists public.pluggy_connections (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  pluggy_item_id text not null,
+  institution_name text not null,
+  status text not null default 'ACTIVE',
+  last_synced_at timestamptz,
+  last_error text default '',
+  created_at timestamptz not null default now(),
+  unique (user_id, pluggy_item_id)
+);
+
 -- Índices para consultas rápidas de dashboard e alertas
 create index if not exists idx_transactions_user_due_month
   on public.transactions (user_id, due_month);
@@ -105,6 +119,7 @@ alter table public.cards enable row level security;
 alter table public.people enable row level security;
 alter table public.import_batches enable row level security;
 alter table public.transactions enable row level security;
+alter table public.pluggy_connections enable row level security;
 
 -- Profiles
 drop policy if exists "profiles_select_own" on public.profiles;
@@ -135,6 +150,11 @@ create policy "import_batches_all_own" on public.import_batches
 -- Transactions
 drop policy if exists "transactions_all_own" on public.transactions;
 create policy "transactions_all_own" on public.transactions
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- Pluggy Connections
+drop policy if exists "pluggy_connections_all_own" on public.pluggy_connections;
+create policy "pluggy_connections_all_own" on public.pluggy_connections
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
 -- ============================================================================
@@ -197,3 +217,28 @@ drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute procedure public.handle_new_user();
+
+-- ============================================================================
+-- KEEP-ALIVE LEVE (evita pausa automática do plano gratuito sem expor tabelas)
+-- E PERMISSÕES EXPLÍCITAS PARA service_role (webhook Telegram / rotinas server)
+-- ============================================================================
+
+create or replace function public.keepalive()
+returns timestamptz
+language sql
+security definer
+set search_path = public
+as $$
+  select now();
+$$;
+
+grant usage on schema public to anon, authenticated, service_role;
+grant execute on function public.keepalive() to anon, service_role;
+grant all on table
+  public.profiles,
+  public.cards,
+  public.people,
+  public.import_batches,
+  public.transactions,
+  public.pluggy_connections
+to service_role;

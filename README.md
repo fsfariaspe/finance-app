@@ -54,7 +54,17 @@ Para atualizar o app no futuro após novos commits:
 cd /opt/finance-app && git pull && docker compose up -d --build
 ```
 
-## 4. Conectar o Telegram (Opcional, com dupla trava de segurança)
+## 4. Fase 2 — Open Finance Automático (Meu Pluggy)
+1. Rode a migration `supabase/migrations/20261207_open_finance.sql` no **SQL Editor** do Supabase.
+2. Conecte seus 5 bancos pessoais (Itaú, Santander, Nubank, Sam's e Mercado Pago) em [meu.pluggy.ai](https://meu.pluggy.ai).
+3. No [dashboard.pluggy.ai](https://dashboard.pluggy.ai), crie uma aplicação e adicione `PLUGGY_CLIENT_ID` e `PLUGGY_CLIENT_SECRET` no `/opt/finance-app/.env` da VPS (depois rode `docker compose up -d --build`).
+4. No app, abra a aba **Bancos** (`/open-finance`), cole o `itemId` de cada banco, vincule cada conta ao cartão correspondente e clique em **Sincronizar Bancos Agora**.
+5. *(Opcional — sincronização automática diária na VPS via crontab ou n8n):* defina `OPEN_FINANCE_CRON_SECRET` e `OPEN_FINANCE_OWNER_USER_ID` no `.env` e agende:
+   ```cron
+   0 8,20 * * * bash -lc 'set -a && source /opt/finance-app/.env && set +a && curl -sS -X POST -H "Authorization: Bearer $OPEN_FINANCE_CRON_SECRET" https://finance.viajefacilbrasil.com.br/api/open-finance/cron >> /var/log/open-finance-sync.log && echo "" >> /var/log/open-finance-sync.log'
+   ```
+
+## 5. Conectar o Telegram (Opcional, com dupla trava de segurança)
 Com o app no ar em `https://finance.seudominio.com.br` e as variáveis `TELEGRAM_*` preenchidas no `.env` da VPS:
 ```bash
 curl -X POST "https://api.telegram.org/botSEU_TOKEN/setWebhook" \

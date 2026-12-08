@@ -7,6 +7,7 @@ export async function middleware(request: NextRequest) {
   // Rotas públicas com validação própria ou healthcheck do container
   if (
     pathname.startsWith("/api/telegram/webhook") ||
+    pathname.startsWith("/api/open-finance/cron") ||
     pathname === "/api/health"
   ) {
     return NextResponse.next();
@@ -66,6 +67,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|manifest.json|icon.svg|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|manifest.json|icon.svg|apple-icon|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
   ],
 };

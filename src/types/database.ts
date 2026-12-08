@@ -25,6 +25,18 @@ export interface Card {
   is_credit: boolean;
   active: boolean;
   pluggy_account_id: string | null;
+  pluggy_item_id?: string | null;
+  created_at: string;
+}
+
+export interface PluggyConnection {
+  id: string;
+  user_id: string;
+  pluggy_item_id: string;
+  institution_name: string;
+  status: string;
+  last_synced_at: string | null;
+  last_error: string;
   created_at: string;
 }
 

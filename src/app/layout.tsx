@@ -6,6 +6,10 @@ export const metadata: Metadata = {
   description:
     "Controle pessoal de gastos, faturas de cartão e alertas de vencimento por responsável.",
   manifest: "/manifest.json",
+  icons: {
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
+    shortcut: ["/icon.svg"],
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
