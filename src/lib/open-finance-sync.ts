@@ -3,6 +3,7 @@ import type { Card, Person } from "@/types/database";
 import { fetchPluggyTransactions, isPluggyConfigured } from "./pluggy";
 import {
   classifyDuplicate,
+  findInheritedOwnerForInstallment,
   mapPluggyTransaction,
   type ExistingTxFingerprint,
 } from "./open-finance";
@@ -81,11 +82,15 @@ export async function syncOpenFinanceForUser(params: {
     return result;
   }
 
-  // Busca transações recentes para deduplicação exata e heurística
-  const lookbackForDedup = isoDaysAgo(daysBack + 15);
+  const peopleMap = new Map<string, Person>(people.map((p) => [p.id, p]));
+
+  // Busca transações recentes para deduplicação exata, heurística e herança de dono de parcelas
+  const lookbackForDedup = isoDaysAgo(Math.max(daysBack + 15, 180));
   const { data: existingRows } = await params.supabase
     .from("transactions")
-    .select("card_id,purchase_date,due_month,amount,external_id")
+    .select(
+      "card_id,purchase_date,due_month,amount,external_id,description,installment_total,person_id,needs_review"
+    )
     .eq("user_id", params.userId)
     .gte("purchase_date", lookbackForDedup);
 
@@ -95,6 +100,10 @@ export async function syncOpenFinanceForUser(params: {
     due_month: String(r.due_month),
     amount: Number(r.amount),
     external_id: r.external_id ? String(r.external_id) : null,
+    description: r.description ? String(r.description) : undefined,
+    installment_total: r.installment_total ? Number(r.installment_total) : 1,
+    person_id: r.person_id ? String(r.person_id) : undefined,
+    needs_review: Boolean(r.needs_review),
   }));
 
   const rowsToInsert: Record<string, unknown>[] = [];
@@ -125,6 +134,11 @@ export async function syncOpenFinanceForUser(params: {
           continue;
         }
 
+        const inheritedPersonId = findInheritedOwnerForInstallment(mapped, existingFingerprints);
+        const assignedPerson =
+          (inheritedPersonId ? peopleMap.get(inheritedPersonId) : null) ?? defaultPerson;
+        const autoApproved = Boolean(inheritedPersonId && peopleMap.has(inheritedPersonId));
+
         // Evita duplicar dentro do próprio lote
         existingFingerprints.push({
           card_id: mapped.card_id,
@@ -132,12 +146,16 @@ export async function syncOpenFinanceForUser(params: {
           due_month: mapped.due_month,
           amount: mapped.amount,
           external_id: mapped.external_id,
+          description: mapped.description,
+          installment_total: mapped.installment_total,
+          person_id: assignedPerson.id,
+          needs_review: !autoApproved,
         });
 
         rowsToInsert.push({
           user_id: params.userId,
           card_id: mapped.card_id,
-          person_id: defaultPerson.id,
+          person_id: assignedPerson.id,
           purchase_date: mapped.purchase_date,
           due_month: mapped.due_month,
           description: mapped.description,
@@ -145,10 +163,10 @@ export async function syncOpenFinanceForUser(params: {
           installment_number: mapped.installment_number,
           installment_total: mapped.installment_total,
           installment_label: mapped.installment_label,
-          reimbursement_status: defaultPerson.is_self ? "own" : "pending",
+          reimbursement_status: assignedPerson.is_self ? "own" : "pending",
           source: "open_finance",
           external_id: mapped.external_id,
-          needs_review: true, // Entra na Caixa de Triagem para confirmar/trocar o dono do gasto
+          needs_review: !autoApproved, // Se herdou dono de parcela anterior, já entra aprovado!
           notes: "Importado via Open Finance (Meu Pluggy)",
         });
       }

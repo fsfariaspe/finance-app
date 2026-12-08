@@ -21,6 +21,135 @@ export interface ExistingTxFingerprint {
   due_month: string;
   amount: number;
   external_id: string | null;
+  description?: string;
+  installment_total?: number;
+  person_id?: string;
+  needs_review?: boolean;
+}
+
+export function normalizePurchaseKey(params: {
+  card_id: string;
+  purchase_date: string;
+  description: string;
+  installment_total: number;
+}): string {
+  const normDesc = params.description
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ");
+  return `${params.card_id}|${params.purchase_date}|${normDesc}|${params.installment_total}`;
+}
+
+/**
+ * Se já existe uma parcela aprovada da mesma compra parcelada (ex: 1/12 já atribuída ao Lucas),
+ * retorna o `person_id` herdado para que futuras parcelas não precisem ser triadas de novo.
+ */
+export function findInheritedOwnerForInstallment(
+  candidate: MappedOpenFinanceTx,
+  existing: ExistingTxFingerprint[]
+): string | null {
+  if (candidate.installment_total <= 1) return null;
+
+  const targetKey = normalizePurchaseKey({
+    card_id: candidate.card_id,
+    purchase_date: candidate.purchase_date,
+    description: candidate.description,
+    installment_total: candidate.installment_total,
+  });
+
+  for (const row of existing) {
+    if (!row.person_id || !row.description) continue;
+    if (row.needs_review) continue;
+    if ((row.installment_total ?? 1) !== candidate.installment_total) continue;
+
+    const rowKey = normalizePurchaseKey({
+      card_id: row.card_id,
+      purchase_date: row.purchase_date,
+      description: row.description,
+      installment_total: row.installment_total ?? 1,
+    });
+    if (rowKey === targetKey) {
+      return row.person_id;
+    }
+  }
+
+  return null;
+}
+
+export interface ReviewGroup<T> {
+  key: string;
+  items: T[];
+  isInstallmentGroup: boolean;
+  totalAmount: number;
+  minInstallment: number;
+  maxInstallment: number;
+  installmentTotal: number;
+  firstDueMonth: string;
+  lastDueMonth: string;
+}
+
+/**
+ * Agrupa itens da Caixa de Triagem que pertencem à mesma compra parcelada
+ * (mesmo cartão, data de compra, descrição normalizada e total de parcelas > 1),
+ * mantendo ordenação cronológica das parcelas dentro de cada grupo.
+ */
+export function groupReviewTransactions<
+  T extends {
+    id: string;
+    card_id: string;
+    purchase_date: string;
+    due_month: string;
+    description: string;
+    amount: number;
+    installment_number: number;
+    installment_total: number;
+  },
+>(items: T[]): ReviewGroup<T>[] {
+  const map = new Map<string, T[]>();
+
+  for (const item of items) {
+    const key =
+      item.installment_total > 1
+        ? normalizePurchaseKey({
+            card_id: item.card_id,
+            purchase_date: item.purchase_date,
+            description: item.description,
+            installment_total: item.installment_total,
+          })
+        : `single_${item.id}`;
+
+    const list = map.get(key) ?? [];
+    list.push(item);
+    map.set(key, list);
+  }
+
+  const groups: ReviewGroup<T>[] = [];
+  for (const [key, groupItems] of map.entries()) {
+    const sorted = [...groupItems].sort((a, b) => a.installment_number - b.installment_number);
+    const totalAmount = Number(
+      sorted.reduce((sum, it) => sum + Number(it.amount), 0).toFixed(2)
+    );
+    const dueMonths = sorted.map((it) => it.due_month).sort();
+
+    groups.push({
+      key,
+      items: sorted,
+      isInstallmentGroup: sorted.length > 1,
+      totalAmount,
+      minInstallment: sorted[0].installment_number,
+      maxInstallment: sorted[sorted.length - 1].installment_number,
+      installmentTotal: sorted[0].installment_total,
+      firstDueMonth: dueMonths[0],
+      lastDueMonth: dueMonths[dueMonths.length - 1],
+    });
+  }
+
+  // Ordena grupos pela data da compra mais recente primeiro
+  return groups.sort((a, b) =>
+    b.items[0].purchase_date.localeCompare(a.items[0].purchase_date)
+  );
 }
 
 const PAYMENT_OR_REFUND_REGEX =

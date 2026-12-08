@@ -1,10 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertCircle,
   Check,
   CheckCheck,
+  ChevronDown,
+  ChevronRight,
   CreditCard,
   ExternalLink,
   Inbox,
@@ -25,6 +27,7 @@ import type {
 } from "@/types/database";
 import type { PluggyAccountResponse } from "@/lib/pluggy";
 import type { OpenFinanceSyncResult } from "@/lib/open-finance-sync";
+import { groupReviewTransactions } from "@/lib/open-finance";
 import { formatBRL, formatDateBR, formatMonthLabelPT } from "@/lib/finance";
 
 interface OpenFinanceClientProps {
@@ -63,10 +66,12 @@ export function OpenFinanceClient({
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   // Triagem
-  const [busyRowId, setBusyRowId] = useState<string | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [approvingAll, setApprovingAll] = useState(false);
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
   const linkedCards = cards.filter((c) => Boolean(c.pluggy_account_id));
+  const reviewGroups = useMemo(() => groupReviewTransactions(reviewItems), [reviewItems]);
 
   async function refreshReviewQueue() {
     const supabase = createClient();
@@ -219,10 +224,10 @@ export function OpenFinanceClient({
     }
   }
 
-  async function handleChangeOwner(tx: TransactionWithRelations, newPersonId: string) {
+  async function handleChangeOwnerMany(txIds: string[], groupKey: string, newPersonId: string) {
     const person = initialPeople.find((p) => p.id === newPersonId);
-    if (!person) return;
-    setBusyRowId(tx.id);
+    if (!person || txIds.length === 0) return;
+    setBusyKey(groupKey);
     try {
       const supabase = createClient();
       const nextStatus = person.is_self ? "own" : "pending";
@@ -232,12 +237,13 @@ export function OpenFinanceClient({
           person_id: person.id,
           reimbursement_status: nextStatus,
         })
-        .eq("id", tx.id);
+        .in("id", txIds);
 
       if (!updErr) {
+        const idSet = new Set(txIds);
         setReviewItems((prev) =>
           prev.map((item) =>
-            item.id === tx.id
+            idSet.has(item.id)
               ? {
                   ...item,
                   person_id: person.id,
@@ -255,36 +261,40 @@ export function OpenFinanceClient({
         );
       }
     } finally {
-      setBusyRowId(null);
+      setBusyKey(null);
     }
   }
 
-  async function handleApproveOne(txId: string) {
-    setBusyRowId(txId);
+  async function handleApproveMany(txIds: string[], groupKey: string) {
+    if (txIds.length === 0) return;
+    setBusyKey(groupKey);
     try {
       const supabase = createClient();
       const { error: updErr } = await supabase
         .from("transactions")
         .update({ needs_review: false })
-        .eq("id", txId);
+        .in("id", txIds);
       if (!updErr) {
-        setReviewItems((prev) => prev.filter((item) => item.id !== txId));
+        const idSet = new Set(txIds);
+        setReviewItems((prev) => prev.filter((item) => !idSet.has(item.id)));
       }
     } finally {
-      setBusyRowId(null);
+      setBusyKey(null);
     }
   }
 
-  async function handleDiscardOne(txId: string) {
-    setBusyRowId(txId);
+  async function handleDiscardMany(txIds: string[], groupKey: string) {
+    if (txIds.length === 0) return;
+    setBusyKey(groupKey);
     try {
       const supabase = createClient();
-      const { error: delErr } = await supabase.from("transactions").delete().eq("id", txId);
+      const { error: delErr } = await supabase.from("transactions").delete().in("id", txIds);
       if (!delErr) {
-        setReviewItems((prev) => prev.filter((item) => item.id !== txId));
+        const idSet = new Set(txIds);
+        setReviewItems((prev) => prev.filter((item) => !idSet.has(item.id)));
       }
     } finally {
-      setBusyRowId(null);
+      setBusyKey(null);
     }
   }
 
@@ -389,7 +399,9 @@ export function OpenFinanceClient({
           <div className="flex items-center gap-2">
             <Inbox className="w-4 h-4 text-amber-400" />
             <h2 className="text-sm font-semibold text-zinc-100">
-              Caixa de Triagem ({reviewItems.length})
+              Caixa de Triagem ({reviewGroups.length}{" "}
+              {reviewGroups.length === 1 ? "compra" : "compras"} • {reviewItems.length}{" "}
+              {reviewItems.length === 1 ? "parcela" : "parcelas"})
             </h2>
           </div>
 
@@ -416,68 +428,187 @@ export function OpenFinanceClient({
           </div>
         ) : (
           <div className="space-y-2">
-            {reviewItems.map((tx) => (
-              <div
-                key={tx.id}
-                className="rounded-xl bg-zinc-950 border border-zinc-800 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-semibold text-zinc-100 text-sm">{tx.description}</span>
-                    {tx.installment_label !== "Única" && (
-                      <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">
-                        {tx.installment_label}
-                      </span>
-                    )}
+            {reviewGroups.map((group) => {
+              const lead = group.items[0];
+              const groupIds = group.items.map((i) => i.id);
+              const isExpanded = Boolean(expandedGroups[group.key]);
+              const isBusy = busyKey === group.key;
+
+              return (
+                <div
+                  key={group.key}
+                  className="rounded-xl bg-zinc-950 border border-zinc-800 overflow-hidden text-xs"
+                >
+                  <div className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-zinc-100 text-sm">
+                          {lead.description}
+                        </span>
+                        {group.isInstallmentGroup ? (
+                          <span className="font-mono text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
+                            {group.items.length} parcelas ({group.minInstallment}/
+                            {group.installmentTotal} a {group.maxInstallment}/
+                            {group.installmentTotal})
+                          </span>
+                        ) : (
+                          lead.installment_label !== "Única" && (
+                            <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">
+                              {lead.installment_label}
+                            </span>
+                          )
+                        )}
+                      </div>
+                      <div className="text-zinc-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                        <span>{lead.card?.name ?? "Cartão"}</span>
+                        <span>• compra {formatDateBR(lead.purchase_date)}</span>
+                        {group.isInstallmentGroup ? (
+                          <span>
+                            • faturas {formatMonthLabelPT(group.firstDueMonth)} →{" "}
+                            {formatMonthLabelPT(group.lastDueMonth)}
+                          </span>
+                        ) : (
+                          <span>• fatura {formatMonthLabelPT(lead.due_month)}</span>
+                        )}
+                      </div>
+                      {group.isInstallmentGroup && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedGroups((prev) => ({
+                              ...prev,
+                              [group.key]: !prev[group.key],
+                            }))
+                          }
+                          className="inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-200 pt-0.5 cursor-pointer"
+                        >
+                          {isExpanded ? (
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          )}
+                          {isExpanded
+                            ? "Ocultar parcelas individuais"
+                            : `Ver ${group.items.length} parcelas individuais`}
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <div className="text-right mr-1">
+                        {group.isInstallmentGroup ? (
+                          <>
+                            <div className="font-mono font-bold text-sm text-zinc-100">
+                              {formatBRL(Number(lead.amount))}
+                              <span className="text-[11px] font-normal text-zinc-400">/mês</span>
+                            </div>
+                            <div className="text-[11px] font-mono text-zinc-500">
+                              Total {formatBRL(group.totalAmount)}
+                            </div>
+                          </>
+                        ) : (
+                          <span className="font-mono font-bold text-sm text-zinc-100">
+                            {formatBRL(Number(lead.amount))}
+                          </span>
+                        )}
+                      </div>
+
+                      <select
+                        value={lead.person_id}
+                        disabled={isBusy}
+                        onChange={(e) =>
+                          handleChangeOwnerMany(groupIds, group.key, e.target.value)
+                        }
+                        aria-label="Responsável pela compra"
+                        className="rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-100"
+                      >
+                        {initialPeople.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleApproveMany(groupIds, group.key)}
+                        title={
+                          group.isInstallmentGroup
+                            ? `Aprovar todas as ${group.items.length} parcelas de uma vez`
+                            : "Confirmar gasto e tirar da triagem"
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold px-2.5 py-1.5 transition cursor-pointer disabled:opacity-50"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        {group.isInstallmentGroup ? `Aprovar (${group.items.length}x)` : "Aprovar"}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleDiscardMany(groupIds, group.key)}
+                        title={
+                          group.isInstallmentGroup
+                            ? `Descartar todas as ${group.items.length} parcelas`
+                            : "Descartar (duplicata ou não é gasto)"
+                        }
+                        className="p-1.5 rounded-lg border border-zinc-800 text-zinc-400 hover:text-rose-400 hover:border-rose-500/40 transition cursor-pointer disabled:opacity-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
-                  <div className="text-zinc-400">
-                    {tx.card?.name ?? "Cartão"} • compra {formatDateBR(tx.purchase_date)} • fatura{" "}
-                    {formatMonthLabelPT(tx.due_month)}
-                  </div>
+
+                  {/* Detalhamento opcional parcela a parcela */}
+                  {group.isInstallmentGroup && isExpanded && (
+                    <div className="border-t border-zinc-800/80 bg-zinc-900/40 divide-y divide-zinc-800/60">
+                      {group.items.map((tx) => (
+                        <div
+                          key={tx.id}
+                          className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                        >
+                          <div className="text-zinc-300 flex items-center gap-2">
+                            <span className="font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-200">
+                              {tx.installment_label}
+                            </span>
+                            <span>Fatura {formatMonthLabelPT(tx.due_month)}</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-zinc-200">
+                              {formatBRL(Number(tx.amount))}
+                            </span>
+                            <select
+                              value={tx.person_id}
+                              disabled={busyKey === tx.id}
+                              onChange={(e) =>
+                                handleChangeOwnerMany([tx.id], tx.id, e.target.value)
+                              }
+                              className="rounded bg-zinc-950 border border-zinc-800 px-2 py-0.5 text-[11px] text-zinc-200"
+                            >
+                              {initialPeople.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={busyKey === tx.id}
+                              onClick={() => handleDiscardMany([tx.id], tx.id)}
+                              className="text-zinc-500 hover:text-rose-400 p-0.5 cursor-pointer"
+                              title="Descartar só esta parcela"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <span className="font-mono font-bold text-sm text-zinc-100 mr-1">
-                    {formatBRL(Number(tx.amount))}
-                  </span>
-
-                  <select
-                    value={tx.person_id}
-                    disabled={busyRowId === tx.id}
-                    onChange={(e) => handleChangeOwner(tx, e.target.value)}
-                    aria-label="Responsável pelo gasto"
-                    className="rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-100"
-                  >
-                    {initialPeople.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-
-                  <button
-                    type="button"
-                    disabled={busyRowId === tx.id}
-                    onClick={() => handleApproveOne(tx.id)}
-                    title="Confirmar gasto e tirar da triagem"
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold px-2.5 py-1.5 transition cursor-pointer disabled:opacity-50"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    Aprovar
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={busyRowId === tx.id}
-                    onClick={() => handleDiscardOne(tx.id)}
-                    title="Descartar (duplicata ou não é gasto)"
-                    className="p-1.5 rounded-lg border border-zinc-800 text-zinc-400 hover:text-rose-400 hover:border-rose-500/40 transition cursor-pointer disabled:opacity-50"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

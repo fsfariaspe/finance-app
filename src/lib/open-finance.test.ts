@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { classifyDuplicate, mapPluggyTransaction } from "./open-finance";
+import {
+  classifyDuplicate,
+  findInheritedOwnerForInstallment,
+  groupReviewTransactions,
+  mapPluggyTransaction,
+} from "./open-finance";
 
 const nubankCard = {
   id: "card-nubank",
@@ -153,5 +158,81 @@ describe("classifyDuplicate", () => {
         },
       ])
     ).toBe("none");
+  });
+});
+
+describe("groupReviewTransactions & findInheritedOwnerForInstallment", () => {
+  it("agrupa 12 parcelas da mesma compra em 1 único card ordenado", () => {
+    const groups = groupReviewTransactions([
+      {
+        id: "t10",
+        card_id: "c1",
+        purchase_date: "2026-11-27",
+        due_month: "2027-09-01",
+        description: "EVO*B LASERRecifeB",
+        amount: 733.33,
+        installment_number: 10,
+        installment_total: 12,
+      },
+      {
+        id: "t1",
+        card_id: "c1",
+        purchase_date: "2026-11-27",
+        due_month: "2026-12-01",
+        description: "EVO*B LASERRecifeB",
+        amount: 733.37,
+        installment_number: 1,
+        installment_total: 12,
+      },
+      {
+        id: "t-single",
+        card_id: "c1",
+        purchase_date: "2026-11-28",
+        due_month: "2026-12-01",
+        description: "UBER *TRIP",
+        amount: 25,
+        installment_number: 1,
+        installment_total: 1,
+      },
+    ]);
+
+    expect(groups).toHaveLength(2);
+    // Compra mais recente (28/11) vem primeiro
+    expect(groups[0].isInstallmentGroup).toBe(false);
+    expect(groups[1].isInstallmentGroup).toBe(true);
+    expect(groups[1].items.map((i) => i.installment_number)).toEqual([1, 10]);
+    expect(groups[1].totalAmount).toBe(1466.7);
+    expect(groups[1].firstDueMonth).toBe("2026-12-01");
+    expect(groups[1].lastDueMonth).toBe("2027-09-01");
+  });
+
+  it("herda o responsável já aprovado de parcelas anteriores da mesma compra", () => {
+    const owner = findInheritedOwnerForInstallment(
+      {
+        external_id: "pluggy_p4",
+        card_id: "c1",
+        purchase_date: "2026-10-10",
+        due_month: "2027-01-01",
+        description: "MAGALU",
+        amount: 100,
+        installment_number: 4,
+        installment_total: 10,
+        installment_label: "4/10",
+      },
+      [
+        {
+          card_id: "c1",
+          purchase_date: "2026-10-10",
+          due_month: "2026-12-01",
+          amount: 100,
+          external_id: "pluggy_p3",
+          description: "MAGALU",
+          installment_total: 10,
+          person_id: "person-lucas",
+          needs_review: false,
+        },
+      ]
+    );
+    expect(owner).toBe("person-lucas");
   });
 });

@@ -106,9 +106,10 @@ create index if not exists idx_transactions_user_person_status
 create index if not exists idx_transactions_user_card_due
   on public.transactions (user_id, card_id, due_month);
 
-create unique index if not exists idx_transactions_user_external_id
-  on public.transactions (user_id, external_id)
-  where external_id is not null;
+alter table public.transactions
+  drop constraint if exists transactions_user_external_id_unique;
+alter table public.transactions
+  add constraint transactions_user_external_id_unique unique (user_id, external_id);
 
 -- ============================================================================
 -- ROW LEVEL SECURITY (RLS) — Isolamento total por auth.uid()
