@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   Check,
@@ -45,6 +46,7 @@ export function OpenFinanceClient({
   initialPeople,
   initialReviewItems,
 }: OpenFinanceClientProps) {
+  const router = useRouter();
   const [connections, setConnections] = useState<PluggyConnection[]>(initialConnections);
   const [cards, setCards] = useState<Card[]>(initialCards);
   const [reviewItems, setReviewItems] = useState<TransactionWithRelations[]>(initialReviewItems);
@@ -73,9 +75,9 @@ export function OpenFinanceClient({
   const linkedCards = cards.filter((c) => Boolean(c.pluggy_account_id));
   const reviewGroups = useMemo(() => groupReviewTransactions(reviewItems), [reviewItems]);
 
-  async function refreshReviewQueue() {
+  const refreshReviewQueue = useCallback(async () => {
     const supabase = createClient();
-    const { data } = await supabase
+    const { data, error: fetchErr } = await supabase
       .from("transactions")
       .select(
         "*, card:cards(id,name,due_day,closing_days_before,is_credit), person:people(id,name,whatsapp_phone,alert_days_before,is_self)"
@@ -84,10 +86,19 @@ export function OpenFinanceClient({
       .order("purchase_date", { ascending: false })
       .order("created_at", { ascending: false });
 
+    if (fetchErr) {
+      setError(`Erro ao carregar fila de triagem: ${fetchErr.message}`);
+      return;
+    }
     if (data) {
       setReviewItems(data as unknown as TransactionWithRelations[]);
     }
-  }
+  }, []);
+
+  // Garante dados sempre atualizados ao voltar para a aba Bancos (ignora cache do router)
+  useEffect(() => {
+    void refreshReviewQueue();
+  }, [refreshReviewQueue]);
 
   async function handleAddItem(e: React.FormEvent) {
     e.preventDefault();
@@ -227,39 +238,49 @@ export function OpenFinanceClient({
   async function handleChangeOwnerMany(txIds: string[], groupKey: string, newPersonId: string) {
     const person = initialPeople.find((p) => p.id === newPersonId);
     if (!person || txIds.length === 0) return;
+    setError(null);
     setBusyKey(groupKey);
     try {
       const supabase = createClient();
       const nextStatus = person.is_self ? "own" : "pending";
-      const { error: updErr } = await supabase
+      const { data: updated, error: updErr } = await supabase
         .from("transactions")
         .update({
           person_id: person.id,
           reimbursement_status: nextStatus,
         })
-        .in("id", txIds);
+        .in("id", txIds)
+        .select("id");
 
-      if (!updErr) {
-        const idSet = new Set(txIds);
-        setReviewItems((prev) =>
-          prev.map((item) =>
-            idSet.has(item.id)
-              ? {
-                  ...item,
-                  person_id: person.id,
-                  reimbursement_status: nextStatus,
-                  person: {
-                    id: person.id,
-                    name: person.name,
-                    whatsapp_phone: person.whatsapp_phone,
-                    alert_days_before: person.alert_days_before,
-                    is_self: person.is_self,
-                  },
-                }
-              : item
-          )
-        );
+      if (updErr) {
+        setError(`Erro ao trocar responsável: ${updErr.message}`);
+        return;
       }
+      if (!updated || updated.length === 0) {
+        setError("Nenhum lançamento foi atualizado no banco. Recarregue a página e tente novamente.");
+        return;
+      }
+
+      const idSet = new Set(updated.map((r) => String(r.id)));
+      setReviewItems((prev) =>
+        prev.map((item) =>
+          idSet.has(item.id)
+            ? {
+                ...item,
+                person_id: person.id,
+                reimbursement_status: nextStatus,
+                person: {
+                  id: person.id,
+                  name: person.name,
+                  whatsapp_phone: person.whatsapp_phone,
+                  alert_days_before: person.alert_days_before,
+                  is_self: person.is_self,
+                },
+              }
+            : item
+        )
+      );
+      router.refresh();
     } finally {
       setBusyKey(null);
     }
@@ -267,17 +288,28 @@ export function OpenFinanceClient({
 
   async function handleApproveMany(txIds: string[], groupKey: string) {
     if (txIds.length === 0) return;
+    setError(null);
     setBusyKey(groupKey);
     try {
       const supabase = createClient();
-      const { error: updErr } = await supabase
+      const { data: updated, error: updErr } = await supabase
         .from("transactions")
         .update({ needs_review: false })
-        .in("id", txIds);
-      if (!updErr) {
-        const idSet = new Set(txIds);
-        setReviewItems((prev) => prev.filter((item) => !idSet.has(item.id)));
+        .in("id", txIds)
+        .select("id");
+
+      if (updErr) {
+        setError(`Erro ao aprovar lançamento(s): ${updErr.message}`);
+        return;
       }
+      if (!updated || updated.length === 0) {
+        setError("Nenhum lançamento foi aprovado no banco. Verifique as permissões no Supabase.");
+        return;
+      }
+
+      const idSet = new Set(updated.map((r) => String(r.id)));
+      setReviewItems((prev) => prev.filter((item) => !idSet.has(item.id)));
+      router.refresh();
     } finally {
       setBusyKey(null);
     }
@@ -285,14 +317,28 @@ export function OpenFinanceClient({
 
   async function handleDiscardMany(txIds: string[], groupKey: string) {
     if (txIds.length === 0) return;
+    setError(null);
     setBusyKey(groupKey);
     try {
       const supabase = createClient();
-      const { error: delErr } = await supabase.from("transactions").delete().in("id", txIds);
-      if (!delErr) {
-        const idSet = new Set(txIds);
-        setReviewItems((prev) => prev.filter((item) => !idSet.has(item.id)));
+      const { data: deleted, error: delErr } = await supabase
+        .from("transactions")
+        .delete()
+        .in("id", txIds)
+        .select("id");
+
+      if (delErr) {
+        setError(`Erro ao descartar lançamento(s): ${delErr.message}`);
+        return;
       }
+      if (!deleted || deleted.length === 0) {
+        setError("Nenhum lançamento foi excluído no banco.");
+        return;
+      }
+
+      const idSet = new Set(deleted.map((r) => String(r.id)));
+      setReviewItems((prev) => prev.filter((item) => !idSet.has(item.id)));
+      router.refresh();
     } finally {
       setBusyKey(null);
     }
@@ -300,18 +346,29 @@ export function OpenFinanceClient({
 
   async function handleApproveAll() {
     if (reviewItems.length === 0) return;
+    setError(null);
     setApprovingAll(true);
     try {
       const supabase = createClient();
       const ids = reviewItems.map((i) => i.id);
-      const { error: updErr } = await supabase
+      const { data: updated, error: updErr } = await supabase
         .from("transactions")
         .update({ needs_review: false })
-        .in("id", ids);
-      if (!updErr) {
-        setReviewItems([]);
-        setInfoMsg(`${ids.length} lançamento(s) aprovado(s) com sucesso!`);
+        .in("id", ids)
+        .select("id");
+
+      if (updErr) {
+        setError(`Erro ao aprovar todos: ${updErr.message}`);
+        return;
       }
+      if (!updated || updated.length === 0) {
+        setError("Nenhum lançamento foi aprovado no banco.");
+        return;
+      }
+
+      setReviewItems([]);
+      setInfoMsg(`${updated.length} lançamento(s) aprovado(s) com sucesso!`);
+      router.refresh();
     } finally {
       setApprovingAll(false);
     }
